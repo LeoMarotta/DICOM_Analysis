@@ -1,0 +1,54 @@
+# Nome fixo: o da pasta pode ser inválido para o Docker
+name: dicom-analysis
+
+services:
+  # PACS: guarda os exames
+  orthanc:
+    image: orthancteam/orthanc:26.12.0
+    ports:
+      - "127.0.0.1:8042:8042"  # Interface web e API HTTP, só nesta máquina
+      - "127.0.0.1:4242:4242"  # Protocolo DICOM
+    environment:
+      ORTHANC__NAME: DICOM_Analysis
+      ORTHANC__AUTHENTICATION_ENABLED: "false"  # Sem login: uso local, com dados de demonstração
+    volumes:
+      - orthanc-storage:/var/lib/orthanc/db
+    restart: unless-stopped
+
+  # Lê o DICOM, roda o modelo e conversa com o Orthanc
+  api:
+    build: ./api
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      ORTHANC_API_URL: http://orthanc:8042
+    depends_on:
+      - orthanc
+    restart: unless-stopped
+
+  # Página pronta, servida pelo nginx, que repassa /api para a API
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Envia as imagens de exemplo ao Orthanc e termina
+  samples:
+    image: python:3.11-slim-bookworm
+    command: python /project/scripts/upload_dicom.py
+    environment:
+      ORTHANC_URL: http://orthanc:8042
+    volumes:
+      - ./scripts:/project/scripts:ro
+      - ./exemplos_dicom:/project/exemplos_dicom:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  orthanc-storage:
